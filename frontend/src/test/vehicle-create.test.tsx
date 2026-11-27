@@ -1,11 +1,12 @@
 import { StrictMode } from 'react'
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { describe, expect, it, vi } from 'vitest'
 import App from '../App'
 import { InventoryPage } from '../pages/InventoryPage'
 import type { Store, Vehicle } from '../types/api'
+import { gallery, trackPreviews, trackUploads } from './vehicle-gallery-fixtures'
 
 const stores: Store[] = [
   { id: 2, name: 'Loja gerente A', role: 'manager' },
@@ -32,6 +33,7 @@ function setup(options: {
   const fetcher = vi.fn((url: string, init?: RequestInit) => {
     if (url === '/api/stores/') return options.storeRequest?.() ?? json(options.stores ?? stores)
     if (url === '/api/auth/session/') return options.sessionRequest?.() ?? json(session)
+    if (url === '/api/vehicles/1/images/' && saved && init?.method === 'GET') return json({ ...gallery(), vehicle: 1 })
     if (url === '/api/vehicles/' && init?.method === 'POST') {
       if (options.post) return options.post()
       saved = true
@@ -63,6 +65,28 @@ async function fillRequired() {
 const posts = (fetcher: ReturnType<typeof setup>['fetcher']) => fetcher.mock.calls.filter(([, init]) => init?.method === 'POST')
 
 describe('cadastro de veículos no estoque', () => {
+  it('abre a galeria do veículo recém-criado e preserva o cadastro após falha no upload', async () => {
+    trackPreviews()
+    const uploads = trackUploads()
+    const { fetcher, ui } = setup()
+    await openForm()
+    await fillRequired()
+    await ui.click(screen.getByRole('button', { name: 'Cadastrar veículo' }))
+    await ui.click(await screen.findByRole('button', { name: 'Adicionar fotografias' }))
+    const panel = within(screen.getByRole('dialog', { name: 'Fotos de Toyota Corolla' }))
+    await ui.upload(await panel.findByLabelText('Selecionar fotografias'), new File(['invalido'], 'foto.jpg', { type: 'image/jpeg' }))
+    await ui.click(panel.getByRole('button', { name: 'Enviar fotografias' }))
+    await waitFor(() => expect(uploads).toHaveLength(1))
+    expect(uploads[0].url).toBe('/api/vehicles/1/images/')
+    expect(uploads[0].headers.get('If-Match')).toBe('"vehicle-1-images-0"')
+    act(() => uploads[0].respond({ image: ['Imagem inválida.'] }, 400))
+    expect(await panel.findByText('Imagem inválida.')).toBeVisible()
+    await ui.click(panel.getByRole('button', { name: 'Fechar galeria' }))
+    expect(screen.getByRole('status')).toHaveTextContent('cadastrado com sucesso')
+    expect(screen.getByRole('heading', { name: 'Toyota Corolla' })).toBeVisible()
+    expect(posts(fetcher)).toHaveLength(1)
+  })
+
   it('envia campos opcionais, enums e CSRF; limpa filtros, atualiza o estoque e confirma', async () => {
     const { fetcher, ui } = setup()
     await ui.type(screen.getByLabelText('Marca exata'), 'Ford')

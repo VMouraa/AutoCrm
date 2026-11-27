@@ -1,7 +1,7 @@
-﻿# AutoCRM — Etapa 3.3.4
+﻿# AutoCRM — Frontend
 
 React 19, TypeScript, Vite 7 e Tailwind CSS 4 conectados ao Django por sessão.
-O login, a consulta de Estoque, o cadastro e a edição de veículos usam a API real. Dashboard e Clientes continuam
+O login, a consulta de Estoque, o cadastro e a edição de veículos e a galeria de fotografias usam a API real. Dashboard e Clientes continuam
 preparatórios: seus avisos e indicadores não representam dados consultados.
 Não há dados fictícios de fallback. O cadastro exige papel manager na loja.
 
@@ -58,6 +58,12 @@ como `/api`; URLs externas não são aceitas neste fluxo de sessão. Variáveis
 | `GET /api/stores/` | Lista sem paginação das lojas vinculadas ao usuário: `[{id, name, role}]` |
 | `POST /api/vehicles/` | Cadastro por gerente da loja, com sessão e CSRF; retorna veículo (201) ou erros (400/403) |
 | `PATCH /api/vehicles/{id}/` | Atualização parcial por gerente da loja original; retorna veículo (200), validação (400), acesso negado (403) ou veículo inacessível (404) |
+| `GET /api/vehicles/{id}/images/` | Galeria do veículo com revisão, permissões, limites e uso da loja |
+| `POST /api/vehicles/{id}/images/` | Upload multipart com um campo `image`, revisão e chave de idempotência |
+| `PATCH /api/vehicles/{id}/images/{uuid}/` | Define a capa com `{"is_cover":true}` |
+| `PATCH /api/vehicles/{id}/images/order/` | Reordena a galeria com todos os IDs em `image_ids` |
+| `DELETE /api/vehicles/{id}/images/{uuid}/` | Exclui uma fotografia e retorna a galeria atualizada |
+| `GET /api/vehicles/{id}/images/{uuid}/content/` | JPEG privado na mesma origem em `variant=thumbnail` ou `variant=master`, sujeito à sessão e à associação à loja |
 
 Na Etapa 3.3.2, `services/stores.ts` disponibiliza `listStores(signal?)`, com
 retorno `Promise<Store[]>`. Os tipos `Store` e `StoreRole` ficam em `types/api.ts`.
@@ -97,7 +103,7 @@ automático. Um único formulário fica aberto por vez. A API continua verifican
 o papel na loja, inclusive se a permissão mudar durante a edição.
 Veja o [relatório da Etapa 3.3.4](../docs/ETAPA3.3.4.md) para testes e revisão manual.
 
-`services/api.ts` centraliza Fetch, tipos, cookies, CSRF, cancelamento e erros.
+`services/api.ts` centraliza Fetch, XMLHttpRequest, cookies, CSRF, cancelamento e erros.
 Antes de cada escrita, consulta um token CSRF fresco na sessão. Isso acomoda a
 rotação feita pelo Django no login e também um login em outra aba. Os endpoints
 de autenticação não usam cache. O cookie de sessão permanece HttpOnly conforme
@@ -139,17 +145,47 @@ as URLs absolutas que o Django pode gerar com a porta 8000. Filtros novos voltam
 resultados atrasados. A tela não conserva dados de uma consulta anterior quando
 começa outra; mostra carregamento, resultado, vazio ou erro separadamente.
 
-Os cards mostram somente campos existentes no serializer: marca, modelo, versão,
-ano, quilometragem, câmbio, combustível, preço, disponibilidade, tipo de estoque
-e ID da loja. Não há nome de loja nem foto no contrato atual. Campos opcionais
-vazios são identificados como não informados. `price` permanece string no
-contrato e é convertido apenas para apresentação em reais.
+Os cards mostram marca, modelo, versão, ano, quilometragem, câmbio, combustível,
+preço, disponibilidade, tipo de estoque e ID da loja. Campos opcionais vazios
+são identificados como não informados. `price` permanece string no contrato e é
+convertido apenas para apresentação em reais. `images_count` e `cover_image`
+fornecem a contagem e a miniatura da capa. A lista reserva a proporção da
+miniatura e carrega o arquivo sob demanda. A galeria completa é consultada
+quando o usuário abre um veículo.
 
 O backend continua limitando a leitura às associações do usuário. Filtros não
 ampliam esse acesso. Escritas permanecem limitadas a gerentes da loja. Uma lista
-vazia significa apenas ausência de veículos acessíveis nos filtros atuais.
-Sem associação à loja, o resultado também será vazio. Nenhum modelo, serializer,
-permissão de recurso ou regra de negócio foi alterado.
+vazia significa ausência de veículos acessíveis nos filtros atuais.
+
+## Galeria de fotografias
+
+Acesse **Galeria** no card do veículo. O seller pode consultar e ampliar
+fotografias. O manager da loja do veículo também pode enviar, definir a capa,
+reordenar e excluir. Após o cadastro, **Adicionar fotografias** abre a galeria
+com o ID salvo. As operações de imagens recarregam o estoque com os filtros e
+a página atuais. É possível abrir a galeria enquanto há um rascunho no
+formulário de edição comercial.
+
+Selecione vários arquivos ou arraste-os para a área de seleção. A interface
+mostra os limites da API, a cota da loja e as prévias locais. **Enviar
+fotografias** processa a fila em sequência. O progresso do XMLHttpRequest
+mede a transmissão. A tela mostra **Processando no servidor** após o envio dos
+bytes e confirma o arquivo após a resposta do backend. As prévias são liberadas
+quando o arquivo é removido da fila, confirmado ou o painel é fechado.
+
+As escritas incluem `If-Match` com a revisão da galeria. Cada arquivo possui
+uma chave de idempotência, reutilizada na nova tentativa daquele item.
+Um conflito recarrega a galeria e preserva a fila para revisão e nova tentativa
+manual. **Cancelar envio** interrompe o pedido ativo e consulta a galeria para
+verificar o que o servidor chegou a concluir. As fotos já confirmadas saem das
+tentativas pendentes. Cotas, permissões e validação do conteúdo são aplicadas
+pelo backend.
+
+Para reordenar, arraste um cartão de foto ou use os botões de seta. A exclusão
+pede confirmação. No visualizador de tamanho ampliado, use Escape ou
+**Fechar visualização** para retornar ao controle que abriu a fotografia.
+Confira as rotas, o armazenamento e as verificações no
+[relatório da Etapa 3.4](../docs/ETAPA3.4.md).
 
 ## Verificar
 
@@ -165,8 +201,9 @@ npm audit --omit=dev
 ```
 
 `npm test` executa Vitest, Testing Library e jsdom. Os testes de interface montam
-a aplicação em StrictMode e simulam a fronteira Fetch; as fixtures existem
-somente nos arquivos de teste. Não substituem uma verificação visual em navegador.
+a aplicação em StrictMode e simulam as fronteiras Fetch e XMLHttpRequest
+com respostas no contrato da API. Use o roteiro manual para conferir a
+integração visual no navegador.
 `build` também checa TypeScript nos testes e na configuração do Vitest.
 
 Dentro de `backend/`, onde está `pytest.ini`:
@@ -204,6 +241,15 @@ Consulte os resultados finais no [relatório da entrega](../docs/ETAPA3.2.md).
    sem esse cabeçalho ou com Origin não confiável, o Django deve rejeitar o POST.
 10. Em 360 px, tablet e desktop, confira cards, filtros, botões, menu móvel,
     navegação por Tab, foco visível e fechamento do menu por Escape.
+11. Como manager, cadastre um veículo e abra **Adicionar fotografias**.
+    Selecione ou arraste imagens, remova uma prévia e envie as restantes.
+    Confira a capa e a contagem no estoque e o resultado por arquivo na fila.
+12. Amplie uma fotografia e use Escape. Troque a capa, reordene com as setas
+    e arraste uma foto para outra posição. Recarregue para conferir a ordem.
+    Exclua a capa e confira a promoção da primeira fotografia restante.
+13. Consulte o estoque como seller e verifique que a galeria oferece leitura.
+    Em duas sessões de gerente, mude a galeria em uma e tente escrever com a
+    revisão anterior na outra. Confira a atualização e repita a ação.
 
 ## Produção e escopo
 
@@ -213,8 +259,6 @@ precisa servir o frontend e encaminhar `/api` na mesma origem, com fallback das
 rotas do React para `index.html`, preservando as rotas do backend. HTTPS, segredos,
 cookies seguros e demais configurações de produção pertencem à implantação.
 
-A identidade visual anterior foi mantida: marinho `#0d2039`, azul `#004a8c`,
-fundo neutro, sidebar e menu móvel. Não foram implementados exclusão ou upload de imagens pela interface,
-consulta de clientes, indicadores do Dashboard, Kanban, distribuição de leads,
-Radar, relatórios avançados ou WhatsApp. Não há CI nem E2E em navegador nesta
-entrega; a suíte React usa DOM simulado e a suíte Django usa banco de testes.
+A interface usa marinho `#0d2039`, azul `#004a8c`, fundo neutro e menu
+responsivo. A suíte React usa DOM simulado e a suíte Django usa banco de
+testes isolado.

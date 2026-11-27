@@ -4,6 +4,8 @@ import { CarFront } from 'lucide-react'
 import { PageHeading } from '../components/PageHeading'
 import { EmptyState } from '../components/EmptyState'
 import { VehicleForm } from '../components/VehicleForm'
+import { VehicleGallery } from '../components/VehicleGallery'
+import { VehiclePhoto } from '../components/VehiclePhoto'
 import { ApiError } from '../services/api'
 import { listVehicles } from '../services/vehicles'
 import { listStores } from '../services/stores'
@@ -27,7 +29,9 @@ export function InventoryPage() {
   const [storesError, setStoresError] = useState('')
   const [storesAttempt, setStoresAttempt] = useState(0)
   const [editor, setEditor] = useState<{ kind: 'create' } | { kind: 'edit'; vehicle: Vehicle } | null>(null)
-  const [confirmation, setConfirmation] = useState('')
+  const [confirmation, setConfirmation] = useState<{ message: string; created?: Vehicle } | null>(null)
+  const [galleryVehicle, setGalleryVehicle] = useState<Vehicle | null>(null)
+  const [stockRefresh, setStockRefresh] = useState(0)
   const editorTrigger = useRef<HTMLButtonElement | null>(null)
   const inventorySection = useRef<HTMLElement>(null)
   const filters = useRef<HTMLFormElement>(null)
@@ -59,15 +63,27 @@ export function InventoryPage() {
 
   function created(vehicle: Vehicle) {
     setEditor(null)
-    setConfirmation(`${vehicle.brand} ${vehicle.model} cadastrado com sucesso. Os filtros foram limpos para atualizar o estoque.`)
+    setConfirmation({
+      message: `${vehicle.brand} ${vehicle.model} cadastrado com sucesso. Os filtros foram limpos para atualizar o estoque.`,
+      created: vehicle,
+    })
     filters.current?.reset()
     setQuery({ page: 1 })
   }
 
   function updated(vehicle: Vehicle) {
     setEditor(null)
-    setConfirmation(`${vehicle.brand} ${vehicle.model} atualizado com sucesso. Status: ${statusLabels[vehicle.status]}. Os filtros foram mantidos.`)
+    setConfirmation({ message: `${vehicle.brand} ${vehicle.model} atualizado com sucesso. Status: ${statusLabels[vehicle.status]}. Os filtros foram mantidos.` })
     setQuery(current => ({ ...current }))
+  }
+
+  function refreshStock() {
+    setStockRefresh(value => value + 1)
+  }
+
+  function openGallery(vehicle: Vehicle, trigger: HTMLButtonElement) {
+    trigger.focus()
+    setGalleryVehicle(vehicle)
   }
 
   useEffect(() => {
@@ -80,11 +96,12 @@ export function InventoryPage() {
       if (error instanceof ApiError && error.status === 404 && query.page > 1) {
         setQuery(current => current === query ? { ...query, page: query.page - 1 } : current)
       } else {
-        setResult({ query, error: error instanceof Error ? error.message : 'Não foi possível carregar o estoque.' })
+        setResult(previous => ({ query, data: previous?.query === query ? previous.data : undefined,
+          error: error instanceof Error ? error.message : 'Não foi possível carregar o estoque.' }))
       }
     })
     return () => controller.abort()
-  }, [query])
+  }, [query, stockRefresh])
 
   function filter(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -100,7 +117,11 @@ export function InventoryPage() {
   return (
     <>
       <PageHeading eyebrow="GESTÃO DE VEÍCULOS" title="Estoque" description="Um espaço para acompanhar os veículos das suas lojas e suas informações de disponibilidade." />
-      {confirmation && <p role="status" className="mb-6 rounded-xl border border-green-200 bg-green-50 p-4 text-sm text-green-900">{confirmation}</p>}
+      {confirmation && <div className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-green-200 bg-green-50 p-4 text-sm text-green-900">
+        <p role="status">{confirmation.message}</p>
+        {confirmation.created && <button type="button" className="secondary-button min-h-11" aria-haspopup="dialog"
+          onClick={event => { if (confirmation.created) openGallery(confirmation.created, event.currentTarget) }}>Adicionar fotografias</button>}
+      </div>}
       {storesError && <div className="mb-6 rounded-xl border border-red-100 bg-red-50 p-4">
         <p role="alert" className="text-sm text-red-700">Não foi possível verificar as lojas para cadastro e edição. {storesError}</p>
         <button className="secondary-button mt-3" onClick={() => { setStoresError(''); setStoresAttempt(attempt => attempt + 1) }}>Tentar carregar lojas novamente</button>
@@ -109,9 +130,13 @@ export function InventoryPage() {
       {stores && !stores.some(store => store.role === 'manager') && <p className="mb-4 text-sm text-slate-500">O cadastro de veículos está disponível somente para gerentes de uma loja.</p>}
       {editor && stores && <VehicleForm key={editor.kind === 'edit' ? editor.vehicle.id : 'create'} stores={stores}
         vehicle={editor.kind === 'edit' ? editor.vehicle : undefined} onCancel={() => setEditor(null)} onSaved={editor.kind === 'edit' ? updated : created} />}
+      {galleryVehicle && <VehicleGallery key={galleryVehicle.id} vehicleId={galleryVehicle.id}
+        name={`${galleryVehicle.brand} ${galleryVehicle.model}`}
+        isManager={Boolean(stores?.some(store => store.id === galleryVehicle.store && store.role === 'manager'))}
+        onChange={refreshStock} onClose={() => setGalleryVehicle(null)} fallbackFocus={inventorySection} />}
       <section ref={inventorySection} tabIndex={-1} className="panel overflow-hidden" aria-label="Consulta de estoque">
         <div className="section-heading"><h2>Veículos</h2><span>{data ? `${number.format(data.count)} veículo(s) encontrado(s)` : 'Estoque das suas lojas'}</span>
-          {stores?.some(store => store.role === 'manager') && <button className="primary-button" type="button" disabled={editor !== null} aria-expanded={editor?.kind === 'create'} onClick={event => { editorTrigger.current = event.currentTarget; setConfirmation(''); setEditor({ kind: 'create' }) }}>Novo veículo</button>}
+          {stores?.some(store => store.role === 'manager') && <button className="primary-button" type="button" disabled={editor !== null} aria-expanded={editor?.kind === 'create'} onClick={event => { editorTrigger.current = event.currentTarget; setConfirmation(null); setEditor({ kind: 'create' }) }}>Novo veículo</button>}
         </div>
         <form ref={filters} onSubmit={filter} className="grid items-end gap-4 border-b border-slate-100 p-5 sm:grid-cols-2 xl:grid-cols-4">
           <div><label className="field-label" htmlFor="brand">Marca exata</label><input className="text-input" id="brand" name="brand" placeholder="Todas as marcas" /></div>
@@ -121,11 +146,16 @@ export function InventoryPage() {
         </form>
         <div aria-busy={loading} aria-live="polite">
           {loading && <p role="status" className="p-10 text-center text-sm text-slate-500">Carregando veículos…</p>}
-          {current?.error && <div className="p-8 text-center"><p role="alert" className="text-sm text-red-700">{current.error}</p><button className="secondary-button mt-4" onClick={() => setQuery({ ...query })}>Tentar novamente</button></div>}
+          {current?.error && <div className="p-8 text-center"><p role="alert" className="text-sm text-red-700">{current.error}</p><button className="secondary-button mt-4" onClick={refreshStock}>Tentar novamente</button></div>}
           {data && data.results.length === 0 && <EmptyState icon={CarFront} title="Nenhum veículo encontrado" description="Não há veículos acessíveis com estes filtros. Revise os filtros ou peça ao gerente para verificar sua associação à loja e o cadastro do estoque." badge="Consulta concluída" />}
           {data && data.results.length > 0 && <ul className="grid gap-4 p-5 md:grid-cols-2 xl:grid-cols-3" aria-label="Veículos encontrados">
             {data.results.map(vehicle => <li key={vehicle.id} className="min-w-0 rounded-xl border border-slate-200 p-5">
-              <div className="mb-4 flex items-center justify-between gap-2"><CarFront className="shrink-0 text-brand" size={24} aria-hidden="true" /><span className={`rounded-full px-3 py-1 text-xs font-medium ${statusStyles[vehicle.status]}`}>{statusLabels[vehicle.status]}</span></div>
+              <VehiclePhoto key={vehicle.cover_image?.id ?? 'placeholder'} src={vehicle.cover_image?.thumbnail_url}
+                alt={`Capa de ${vehicle.brand} ${vehicle.model}`} className="aspect-[16/10] rounded-lg" />
+              <div className="my-3 flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs text-slate-600">{number.format(vehicle.images_count ?? 0)} {vehicle.images_count === 1 ? 'fotografia' : 'fotografias'}</span>
+                <span className={`rounded-full px-3 py-1 text-xs font-medium ${statusStyles[vehicle.status]}`}>{statusLabels[vehicle.status]}</span>
+              </div>
               <h3 className="break-words text-lg font-semibold text-navy">{vehicle.brand} {vehicle.model}</h3>
               {vehicle.trim && <p className="mt-1 break-words text-sm text-slate-500">{vehicle.trim}</p>}
               <p className="my-4 text-xl font-semibold text-brand">{money.format(Number(vehicle.price))}</p>
@@ -136,10 +166,15 @@ export function InventoryPage() {
                   ['Tipo de estoque', stockLabels[vehicle.stock_type]], ['Loja', `#${vehicle.store}`],
                 ].map(([label, value]) => <div key={label}><dt className="text-xs text-slate-500">{label}</dt><dd className="mt-1 break-words text-navy">{value}</dd></div>)}
               </dl>
-              {stores?.some(store => store.id === vehicle.store && store.role === 'manager') && <button
-                className="secondary-button mt-5" type="button" disabled={editor !== null}
-                aria-label={`Editar ${vehicle.brand} ${vehicle.model} #${vehicle.id}`}
-                onClick={event => { editorTrigger.current = event.currentTarget; setConfirmation(''); setEditor({ kind: 'edit', vehicle }) }}>Editar</button>}
+              <div className="mt-5 flex flex-wrap gap-2">
+                <button type="button" className="secondary-button min-h-11" aria-haspopup="dialog"
+                  aria-label={`Galeria ${vehicle.brand} ${vehicle.model} #${vehicle.id}`}
+                  onClick={event => openGallery(vehicle, event.currentTarget)}>Galeria</button>
+                {stores?.some(store => store.id === vehicle.store && store.role === 'manager') && <button
+                  className="secondary-button min-h-11" type="button" disabled={editor !== null}
+                  aria-label={`Editar ${vehicle.brand} ${vehicle.model} #${vehicle.id}`}
+                  onClick={event => { editorTrigger.current = event.currentTarget; setConfirmation(null); setEditor({ kind: 'edit', vehicle }) }}>Editar</button>}
+              </div>
             </li>)}
           </ul>}
         </div>

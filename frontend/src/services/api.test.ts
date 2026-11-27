@@ -1,6 +1,8 @@
+import { waitFor } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { apiGet, apiRequest, ApiError, ConnectionError, SESSION_EXPIRED_EVENT, SessionExpiredError } from './api'
 import { login, logout } from './auth'
+import { galleryPath, trackUploads, uploaded } from '../test/vehicle-gallery-fixtures'
 
 const user = { id: 1, username: 'operador' }
 const session = { user, csrfToken: 'fresh-token' }
@@ -79,5 +81,71 @@ describe('cliente HTTP e autenticação', () => {
   it('mantém erros de validação disponíveis para o chamador', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(json({ store: ['ID inválido'] }, 400)))
     await expect(apiGet('vehicles/?store=invalid')).rejects.toBeInstanceOf(ApiError)
+  })
+
+  it('envia FormData na mesma origem com sessão, CSRF e cabeçalhos condicionais', async () => {
+    const requests = trackUploads()
+    const fetcher = vi.fn().mockResolvedValue(json(session))
+    vi.stubGlobal('fetch', fetcher)
+    const file = new File(['bytes'], 'carro.jpg', { type: 'image/jpeg' })
+    const body = new FormData()
+    body.append('image', file)
+    const onUploadProgress = vi.fn()
+    const request = apiRequest('vehicles/10/images/', {
+      method: 'POST', body, onUploadProgress,
+      headers: { 'If-Match': '"vehicle-10-images-0"', 'Idempotency-Key': 'logical-file' },
+    })
+    await waitFor(() => expect(requests).toHaveLength(1))
+    expect(fetcher).toHaveBeenCalledWith('/api/auth/session/', expect.objectContaining({
+      credentials: 'same-origin', mode: 'same-origin',
+    }))
+    const [xhr] = requests
+    expect(xhr.method).toBe('POST')
+    expect(xhr.url).toBe(galleryPath)
+    expect(xhr.headers.get('X-CSRFToken')).toBe('fresh-token')
+    expect(xhr.headers.get('If-Match')).toBe('"vehicle-10-images-0"')
+    expect(xhr.headers.get('Idempotency-Key')).toBe('logical-file')
+    expect(xhr.headers.has('Content-Type')).toBe(false)
+    expect(xhr.body?.get('image')).toBe(file)
+    xhr.progress(299, 300)
+    xhr.progress(300, 300)
+    xhr.respond(uploaded(), 201)
+    expect(onUploadProgress.mock.calls).toEqual([[99], [100]])
+    await expect(request).resolves.toEqual(uploaded())
+  })
+
+  it('interrompe o XHR ao abortar e não transforma cancelamento em erro de conexão', async () => {
+    const requests = trackUploads()
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(json(session)))
+    const controller = new AbortController()
+    const request = apiRequest('vehicles/10/images/', {
+      method: 'POST', body: new FormData(), signal: controller.signal, onUploadProgress: vi.fn(),
+    })
+    const rejected = expect(request).rejects.toMatchObject({ name: 'AbortError' })
+    await waitFor(() => expect(requests).toHaveLength(1))
+    controller.abort()
+    await rejected
+    expect(requests[0].aborted).toBe(true)
+  })
+
+  it('verifica a sessão expirada também em um upload', async () => {
+    const requests = trackUploads()
+    vi.stubGlobal('fetch', vi.fn()
+      .mockResolvedValueOnce(json(session))
+      .mockResolvedValueOnce(json({ ...session, user: null })))
+    const expired = vi.fn()
+    window.addEventListener(SESSION_EXPIRED_EVENT, expired, { once: true })
+    try {
+      const request = apiRequest('vehicles/10/images/', {
+        method: 'POST', body: new FormData(), onUploadProgress: vi.fn(),
+      })
+      const rejected = expect(request).rejects.toBeInstanceOf(SessionExpiredError)
+      await waitFor(() => expect(requests).toHaveLength(1))
+      requests[0].respond({ detail: 'Autenticação exigida' }, 403)
+      await rejected
+      expect(expired).toHaveBeenCalledOnce()
+    } finally {
+      window.removeEventListener(SESSION_EXPIRED_EVENT, expired)
+    }
   })
 })

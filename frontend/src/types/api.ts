@@ -53,6 +53,46 @@ export interface Vehicle {
   external_id: string | null
   created_at: string
   updated_at: string
+  /** Metadados da capa fornecidos junto ao estoque. */
+  cover_image?: Pick<VehicleImage, 'id' | 'thumbnail_url' | 'width' | 'height'> | null
+  images_count?: number
+}
+
+export interface VehicleImage {
+  id: string
+  vehicle: number
+  is_cover: boolean
+  position: number
+  width: number
+  height: number
+  byte_size: number
+  content_type: string
+  sha256: string
+  created_at: string
+  master_url: string
+  thumbnail_url: string
+}
+
+export interface VehicleGallery {
+  vehicle: number
+  revision: number
+  can_manage: boolean
+  count: number
+  images: VehicleImage[]
+  limits: {
+    max_images: number
+    max_upload_bytes: number
+    input_formats: string[]
+  }
+  usage: {
+    used_bytes: number
+    quota_bytes: number
+  }
+}
+
+export interface VehicleImageUploadResponse extends VehicleGallery {
+  uploaded_image_id: string
+  replayed: boolean
 }
 
 /** Campos aceitos no cadastro manual; os opcionais seguem o serializer Django. */

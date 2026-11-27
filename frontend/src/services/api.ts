@@ -36,26 +36,75 @@ interface RequestOptions {
   method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
   body?: unknown
   signal?: AbortSignal
+  headers?: Record<string, string>
+  onUploadProgress?: (percent: number | null) => void
   /** Invalid credentials must not be interpreted as session expiry. */
   checkSession?: boolean
 }
 
+interface JsonResponse {
+  status: number
+  ok: boolean
+  json: () => Promise<unknown>
+}
+
+async function uploadRequest(
+  url: string, method: string, headers: Record<string, string>, body: FormData,
+  progress: (percent: number | null) => void, signal?: AbortSignal,
+): Promise<JsonResponse> {
+  signal?.throwIfAborted()
+  const xhr = new XMLHttpRequest()
+  const abort = () => xhr.abort()
+  try {
+    return await new Promise<JsonResponse>((resolve, reject) => {
+      xhr.upload.addEventListener('progress', ({ lengthComputable, loaded, total }) => {
+        progress(lengthComputable && total > 0 ? Math.min(100, Math.floor(100 * loaded / total)) : null)
+      })
+      xhr.upload.addEventListener('load', () => progress(100))
+      xhr.addEventListener('load', () => {
+        const status = xhr.status
+        if (!status) {
+          reject(new ConnectionError())
+          return
+        }
+        resolve({ status, ok: status >= 200 && status < 300, json: async () => JSON.parse(xhr.responseText) as unknown })
+      })
+      xhr.addEventListener('error', () => reject(new ConnectionError()))
+      xhr.addEventListener('timeout', () => reject(new ConnectionError()))
+      xhr.addEventListener('abort', () => reject(signal?.reason ?? new DOMException('Upload cancelado.', 'AbortError')))
+      // A relative URL sends same-origin cookies without enabling cross-origin credentials.
+      xhr.open(method, url)
+      for (const [name, value] of Object.entries(headers)) xhr.setRequestHeader(name, value)
+      signal?.addEventListener('abort', abort, { once: true })
+      xhr.send(body)
+    })
+  } finally {
+    signal?.removeEventListener('abort', abort)
+  }
+}
+
 export async function apiRequest<T>(path: string, {
-  method = 'GET', body, signal, checkSession = true,
+  method = 'GET', body, signal, headers: extraHeaders, onUploadProgress, checkSession = true,
 }: RequestOptions = {}): Promise<T> {
-  const headers: Record<string, string> = { Accept: 'application/json' }
+  const headers: Record<string, string> = { Accept: 'application/json', ...extraHeaders }
   if (method !== 'GET') {
     // Login in another tab can rotate the secret; read a fresh token per write.
     const session = await apiRequest<Session>('auth/session/', { signal, checkSession: false })
     headers['X-CSRFToken'] = session.csrfToken
   }
-  if (body !== undefined) headers['Content-Type'] = 'application/json'
-  let response: Response
+  const multipart = body instanceof FormData
+  if (body !== undefined && !multipart) headers['Content-Type'] = 'application/json'
+  const url = `${baseUrl}/${path.replace(/^\//, '')}`
+  let response: JsonResponse
   try {
-    response = await fetch(`${baseUrl}/${path.replace(/^\//, '')}`, {
-      method, credentials: 'same-origin', mode: 'same-origin', headers,
-      body: body === undefined ? undefined : JSON.stringify(body), signal,
-    })
+    if (multipart && onUploadProgress) {
+      response = await uploadRequest(url, method, headers, body, onUploadProgress, signal)
+    } else {
+      response = await fetch(url, {
+        method, credentials: 'same-origin', mode: 'same-origin', headers,
+        body: multipart ? body : body === undefined ? undefined : JSON.stringify(body), signal,
+      })
+    }
   } catch (error) {
     if (signal?.aborted) throw error
     throw new ConnectionError()

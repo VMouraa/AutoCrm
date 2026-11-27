@@ -20,4 +20,5 @@ class Customer(models.Model):
     def __str__(self):
         return self.name
 
-from .inventory.models import Store, StoreMembership, Vehicle  # noqa: F401
+from .inventory.models import Store, StoreMembership, Vehicle, VehicleImage  # noqa: F401
+from .inventory.image_models import ImageUploadReceipt, ImageDeletionJob, ImageRateBucket, ImageProcessingSlot  # noqa: F401

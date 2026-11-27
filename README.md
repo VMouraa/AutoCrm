@@ -51,6 +51,16 @@ ser transferida na edição. O Django continua validando a permissão por loja.
 Não são criados dados de demonstração. Consulte o
 [relatório da Etapa 3.3.4](docs/ETAPA3.3.4.md) para fluxo, validação e teste manual.
 
+### Fundação de imagens — Etapa 3.4.2.1
+
+O backend contém a fundação de `VehicleImage` e storage local privado, sem upload,
+processamento ou entrega de arquivos. A migration
+`0002_vehicle_image_foundation` foi criada; sua aplicação no banco existente é
+manual, após revisão. Até haver limpeza persistente, imagens e veículos que as
+contenham não podem ser excluídos. Veículos com imagens também não podem ser
+transferidos entre lojas pelo Admin. Veículos sem imagens mantêm os fluxos atuais.
+Consulte o [relatório e instruções de validação](docs/ETAPA3.4.2.1.md).
+
 ### Autenticação do React
 
 - `GET /api/auth/session/`: retorna `{user, csrfToken}`; `user` é nulo sem sessão

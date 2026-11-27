@@ -2,7 +2,10 @@ from rest_framework import viewsets
 from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.generics import ListAPIView
 from rest_framework.permissions import IsAuthenticated
-from .models import StoreMembership, Vehicle
+from django.db.models import Count, Prefetch
+from django.utils.cache import patch_vary_headers
+from .image_operations import write_transaction
+from .models import StoreMembership, Vehicle, VehicleImage
 from .serializers import StoreAccessSerializer, VehicleSerializer
 
 
@@ -34,7 +37,10 @@ def parse_store_id(value):
 class VehicleViewSet(viewsets.ModelViewSet):
     serializer_class = VehicleSerializer
     def get_queryset(self):
-        qs = Vehicle.objects.filter(store__memberships__user=self.request.user).distinct().order_by("-created_at", "-id")
+        qs = (Vehicle.objects.filter(store__memberships__user=self.request.user).distinct()
+              .annotate(_images_count=Count("images", distinct=True))
+              .prefetch_related(Prefetch("images", queryset=VehicleImage.objects.filter(is_cover=True), to_attr="cover_images"))
+              .order_by("-created_at", "-id"))
         for field in ("store", "status", "brand"):
             value = self.request.query_params.get(field)
             if value:
@@ -58,7 +64,13 @@ class VehicleViewSet(viewsets.ModelViewSet):
 
     def perform_destroy(self, instance):
         self._require_manager(instance.store_id)
-        instance.delete()
+        write_transaction(instance.delete)
+
+    def finalize_response(self, request, response, *args, **kwargs):
+        response = super().finalize_response(request, response, *args, **kwargs)
+        response["Cache-Control"] = "private, no-store"
+        patch_vary_headers(response, ["Cookie"])
+        return response
 
     def _require_manager(self, store_id):
         if not StoreMembership.objects.filter(store_id=store_id, user=self.request.user, role=StoreMembership.Role.MANAGER).exists():
